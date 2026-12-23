@@ -1,0 +1,14 @@
+{
+  "home": "this apartment",
+  "roommates": [
+    {"name": "You"},
+    {"name": "Theo"},
+    {"name": "Priya"}
+  ],
+  "chores": [
+    {"name": "Dishes", "minutes": 15, "per_week": 7},
+    {"name": "Trash", "minutes": 10, "per_week": 3},
+    {"name": "Bathroom", "minutes": 40, "per_week": 1},
+    {"name": "Vacuuming", "minutes": 30, "per_week": 1}
+  ]
+}

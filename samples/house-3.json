@@ -1,0 +1,18 @@
+{
+  "home": "The 3-bedroom (sample)",
+  "roommates": [
+    {"name": "Maya", "likes": ["Kitchen counters and stove"], "cant_stand": ["Bathroom"]},
+    {"name": "Theo", "likes": ["Dishes"], "cant_stand": ["Trash and recycling"]},
+    {"name": "Priya", "likes": ["Bathroom"], "cant_stand": ["Trash and recycling", "Fridge clean-out"]}
+  ],
+  "chores": [
+    {"name": "Dishes", "minutes": 15, "per_week": 7},
+    {"name": "Trash and recycling", "minutes": 10, "per_week": 3},
+    {"name": "Bathroom", "minutes": 40, "per_week": 1},
+    {"name": "Kitchen counters and stove", "minutes": 10, "per_week": 4},
+    {"name": "Vacuum and living room reset", "minutes": 30, "per_week": 1},
+    {"name": "Fridge clean-out", "minutes": 20, "per_week": 1}
+  ],
+  "fridge": {"shelves": 4, "door_bins": 3},
+  "supplies_monthly": 36
+}

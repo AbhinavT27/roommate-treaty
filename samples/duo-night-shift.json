@@ -1,0 +1,14 @@
+{
+  "home": "Sam and Jordan's place (sample)",
+  "roommates": [
+    {"name": "Sam", "likes": ["Dishes", "Kitchen counters and stove"], "cant_stand": ["Bathroom"]},
+    {"name": "Jordan", "likes": ["Bathroom"]}
+  ],
+  "chores": [
+    {"name": "Dishes", "minutes": 15, "per_week": 7},
+    {"name": "Trash and recycling", "minutes": 10, "per_week": 3},
+    {"name": "Bathroom", "minutes": 40, "per_week": 1},
+    {"name": "Vacuum and living room reset", "minutes": 30, "per_week": 1},
+    {"name": "Kitchen counters and stove", "minutes": 10, "per_week": 4}
+  ]
+}

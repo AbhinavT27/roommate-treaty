@@ -1,0 +1,21 @@
+{
+  "home": "",
+  "roommates": [
+    {"name": "Ana", "likes": ["Mop floors"]},
+    {"name": "Ben", "cant_stand": ["Upstairs bathroom"]},
+    {"name": "Chris", "likes": ["Trash and recycling"], "cant_stand": ["Upstairs bathroom", "Downstairs bathroom"]},
+    {"name": "Dee", "weight": 0.75}
+  ],
+  "chores": [
+    {"name": "Dishes", "minutes": 15, "per_week": 7},
+    {"name": "Trash and recycling", "minutes": 10, "per_week": 3},
+    {"name": "Upstairs bathroom", "minutes": 40, "per_week": 1},
+    {"name": "Downstairs bathroom", "minutes": 40, "per_week": 1},
+    {"name": "Kitchen counters", "minutes": 10, "per_week": 4},
+    {"name": "Vacuum", "minutes": 30, "per_week": 1},
+    {"name": "Mop floors", "minutes": 25, "per_week": 1},
+    {"name": "Fridge clean-out", "minutes": 20, "per_week": 1}
+  ],
+  "fridge": {"shelves": 3, "door_bins": 2},
+  "supplies_monthly": 50
+}
