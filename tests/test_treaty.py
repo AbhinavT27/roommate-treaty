@@ -1,10 +1,11 @@
-import json, random, subprocess, sys, unittest
+import json, random, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import treaty  # noqa: E402
 import validate_treaty  # noqa: E402
+import pdf_mini  # noqa: E402
 
 SAMPLES = ["house-3", "duo-night-shift", "house-4"]
 
@@ -13,9 +14,12 @@ def sample(name):
     return json.loads((ROOT / "samples" / f"{name}.json").read_text())
 
 
-def cli(*args):
+_TMP = tempfile.TemporaryDirectory()  # exports land here, never in the skill folder
+
+
+def cli(*args, cwd=None):
     return subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "treaty.py"), *args],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, cwd=cwd or _TMP.name)
 
 
 class ChoreMath(unittest.TestCase):
@@ -176,6 +180,12 @@ class Validator(unittest.TestCase):
             failed = [r for r in res if not r[1]]
             self.assertEqual(failed, [], fn)
 
+    def test_validator_accepts_the_saved_line(self):
+        md = (ROOT / "tests" / "runs" / "demo.md").read_text().rstrip()
+        md += "\n\n📎 Saved: .treaty/treaty.pdf (print it and everyone signs) and .treaty/chores.ics (chore calendar)\n"
+        house = json.loads((ROOT / "tests" / "runs" / "demo.house.json").read_text())
+        self.assertEqual([r for r in validate_treaty.run_checks(md, house, 6) if not r[1]], [])
+
     def test_demo_run_matches_the_sample_house(self):
         demo = json.loads((ROOT / "tests" / "runs" / "demo.house.json").read_text())
         self.assertEqual(treaty.build(demo)["chores"], treaty.build(sample("house-3"))["chores"])
@@ -213,6 +223,106 @@ class Validator(unittest.TestCase):
     def test_catches_legally_binding_claim(self):
         res = {n: ok for n, ok, _ in validate_treaty.run_checks("This treaty is legally binding.")}
         self.assertFalse(res["doesn't claim to be legally binding"])
+
+
+class Exports(unittest.TestCase):
+    def run_demo(self, *extra):
+        d = tempfile.mkdtemp(dir=_TMP.name)
+        r = cli("--demo", *extra, cwd=d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return Path(d) / ".treaty", r.stdout
+
+    def test_demo_writes_both_files_and_says_so_last(self):
+        out, stdout = self.run_demo()
+        self.assertTrue((out / "treaty.pdf").exists())
+        self.assertTrue((out / "chores.ics").exists())
+        last = stdout.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("Export: .treaty/treaty.pdf"), last)
+        self.assertIn(".treaty/chores.ics", last)
+
+    def test_pdf_structure(self):
+        out, _ = self.run_demo()
+        data = (out / "treaty.pdf").read_bytes()
+        self.assertTrue(data.startswith(b"%PDF-"))
+        self.assertTrue(data.rstrip().endswith(b"%%EOF"))
+        self.assertEqual(pdf_mini.check_pdf(data), [])
+
+    def test_pdf_has_signature_lines_for_everyone_and_nobody_signed(self):
+        out, _ = self.run_demo()
+        data = (out / "treaty.pdf").read_bytes()
+        for nm in ["Maya", "Theo", "Priya"]:
+            self.assertRegex(data, re.compile(rb"\(" + nm.encode() + rb" +_{10,} +Date +_{6,}\)"))
+        self.assertIn(b"Article I: The Chore Accord", data)
+        self.assertIn(b"Article II: Guests and Overnights", data)
+        self.assertIn(b"Fridge map", data)
+
+    def test_ics_structure(self):
+        out, _ = self.run_demo()
+        raw = (out / "chores.ics").read_bytes()
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))  # every line ends in CRLF
+        txt = raw.decode("utf-8")
+        self.assertTrue(txt.startswith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//AbhinavT27//roommate-treaty//EN"))
+        self.assertTrue(txt.endswith("END:VCALENDAR\r\n"))
+        self.assertTrue(all(len(l.encode()) <= 75 for l in txt.split("\r\n")))
+        res = treaty.build(sample("house-3"))
+        expected = len(res["chores"]["fixed"]) + len(res["chores"]["rotating"]) * len(res["roommates"])
+        self.assertEqual(txt.count("BEGIN:VEVENT"), expected)
+        self.assertEqual(txt.count("END:VEVENT"), expected)
+        uids = re.findall(r"UID:(\S+)", txt)
+        self.assertEqual(len(set(uids)), expected)
+
+    def test_ics_follows_the_rotation_and_start_date(self):
+        out, _ = self.run_demo("--start", "2027-02-01")
+        txt = (out / "chores.ics").read_text(encoding="utf-8").replace("\r\n ", "")
+        blocks = txt.split("BEGIN:VEVENT")[1:]
+        rot = {re.search(r"SUMMARY:Trash and recycling: (\w+)", b).group(1): b for b in blocks if "(rotation)" in b}
+        self.assertEqual(sorted(rot), ["Maya", "Priya", "Theo"])
+        starts = {nm: re.search(r"DTSTART;VALUE=DATE:(\d+)", b).group(1) for nm, b in rot.items()}
+        self.assertEqual(starts, {"Maya": "20270201", "Theo": "20270208", "Priya": "20270215"})
+        for b in rot.values():
+            self.assertIn("RRULE:FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,WE,FR;COUNT=12", b)
+        dishes = [b for b in blocks if "SUMMARY:Dishes (Wed/Sat): Maya" in b][0]
+        self.assertIn("BYDAY=WE,SA", dishes)
+        self.assertIn("DTSTART;VALUE=DATE:20270203", dishes)
+
+    def test_demo_export_is_deterministic(self):
+        a, _ = self.run_demo()
+        b, _ = self.run_demo()
+        self.assertEqual((a / "treaty.pdf").read_bytes(), (b / "treaty.pdf").read_bytes())
+        self.assertEqual((a / "chores.ics").read_bytes(), (b / "chores.ics").read_bytes())
+
+    def test_bad_start_date_errors_cleanly(self):
+        r = cli("--demo", "--start", "next week")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--start", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_json_mode_stays_pure_json(self):
+        r = cli("--demo", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        json.loads(r.stdout)
+        self.assertIn("Export:", r.stderr)
+
+    def test_pdf_survives_emoji_and_odd_text(self):
+        h = sample("duo-night-shift")
+        h["home"] = "Casa 🏠 «Ñandú» (test) \\ back"
+        h["rules"] = {"guests": ["Guests 👋 welcome — text first → always"]}
+        data = treaty.treaty_pdf(treaty.build(h), treaty.dt.date(2027, 1, 4))
+        self.assertEqual(pdf_mini.check_pdf(data), [])
+        self.assertIn(b"\\(test\\)", data)
+
+    def test_long_house_spills_onto_more_pages(self):
+        doc = pdf_mini.PDF(title="t")
+        for i in range(200):
+            doc.text(f"line {i} " + "word " * 20)
+        data = doc.to_bytes()
+        self.assertEqual(pdf_mini.check_pdf(data), [])
+        self.assertGreater(data.count(b"/Type /Page "), 1)
+
+    def test_bad_rules_rejected(self):
+        h = sample("house-3"); h["rules"] = ["not", "an", "object"]
+        with self.assertRaises(treaty.TreatyError):
+            treaty.build(h)
 
 
 if __name__ == "__main__":

@@ -29,8 +29,10 @@ If the user says "demo", "sample" or "try it", run on `samples/house-3.md` (its 
 Write the house as JSON in the format at the top of `scripts/treaty.py` (save it as `.treaty/house.json` in the current folder), then run:
 
 ```bash
-python3 scripts/treaty.py .treaty/house.json
+python3 scripts/treaty.py .treaty/house.json --start YYYY-MM-DD
 ```
+
+`--start` is the first day of the chore calendar (the user's move-in day or next Monday, if they said nothing). The same run also writes `.treaty/treaty.pdf` (a printable one-page treaty with a blank signature line per roommate) and `.treaty/chores.ics` (the chore rotation as a weekly calendar). Before running, put the Article II to V rules you are about to write into the JSON as `"rules": {"guests": [...], "quiet_hours": [...], "fridge": [...], "supplies": [...]}` (short sentences) and the preamble as `"preamble"`, so the PDF carries them. Never fill in a signature or date for anyone.
 
 Paste its Article I tables, receipts, fridge map and supply fund **exactly as printed**. Don't move a chore by hand afterward: if someone wants a swap, change `likes` / `cant_stand` / `rotate` in the JSON and run it again.
 
@@ -39,7 +41,7 @@ Turning words into JSON:
 - Minutes: use the user's numbers, otherwise the estimates in `references/chore-defaults.md`.
 - Someone who is away half the week or has a much smaller share of the space can get `"weight": 0.75`, but **only if the house says so**. Never lower someone's weight on your own.
 
-**No shell available?** Follow the same rules by hand (they're in the docstring of `scripts/treaty.py`): weekly minutes = minutes × times per week; a chore rotates weekly if half or more of the house can't stand it and nobody volunteered for it; a big daily chore is split into day shifts; every other chore goes to someone who doesn't hate it, balancing everyone's weekly minutes. Show the receipts table and say "Math done by hand."
+**No shell available?** Follow the same rules by hand (they're in the docstring of `scripts/treaty.py`): weekly minutes = minutes × times per week; a chore rotates weekly if half or more of the house can't stand it and nobody volunteered for it; a big daily chore is split into day shifts; every other chore goes to someone who doesn't hate it, balancing everyone's weekly minutes. Show the receipts table and say "Math done by hand." The printable PDF and the chore calendar need the script, so say "No PDF or calendar file this time (they need the script)."
 
 ## 3. Output format
 
@@ -79,6 +81,8 @@ One line per roommate: `{Name} ______________________  Date ________`
 #### ⚖️ Clerk's notes
 - One line: "This is a house agreement, not a legal contract. It doesn't change your lease."
 - One or two lines on anything that needs a real conversation, not a rule (for example, if one person feels judged about a guest).
+
+After the Clerk's notes, end the reply with one line: "📎 Saved: .treaty/treaty.pdf (print it and everyone signs) and .treaty/chores.ics (import into Google or Apple Calendar for the chore rotation)." Use the paths the script's `Export:` line printed.
 
 Keep the whole treaty under about 700 words, not counting the script's tables. If a shell is available, check it before you show it:
 

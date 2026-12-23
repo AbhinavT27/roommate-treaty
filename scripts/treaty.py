@@ -5,6 +5,12 @@ Usage:
   python3 scripts/treaty.py house.json            # human-readable Article tables (Markdown)
   python3 scripts/treaty.py house.json --json     # machine-readable result
   python3 scripts/treaty.py --demo                # runs samples/house-3.json
+  python3 scripts/treaty.py house.json --start 2027-01-04   # chore calendar starts that day
+
+Every run also writes .treaty/treaty.pdf (printable one-page treaty with blank signature lines;
+the script never signs for anyone) and .treaty/chores.ics (weekly chore calendar, 12+ weeks).
+Optional "rules": {"guests": [...], "quiet_hours": [...], "fridge": [...], "supplies": [...]}
+and "preamble" in the JSON are printed in the PDF.
 
 Input (JSON):
   {
@@ -33,8 +39,11 @@ Rules (the same ones SKILL.md tells Claude to follow by hand when no shell exist
   * Fairness is reported, never hidden: each person's average minutes, their target, and the gap.
 """
 import argparse
+import datetime as dt
+import hashlib
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -114,8 +123,19 @@ def load_house(data):
             raise TreatyError("supplies_monthly must be a number")
         if supplies < 0:
             raise TreatyError("supplies_monthly can't be negative")
+    rules = data.get("rules") or {}
+    if not isinstance(rules, dict):
+        raise TreatyError("rules must be an object like {\"guests\": [...], \"quiet_hours\": [...]}")
+    clean_rules = {}
+    for k, v in rules.items():
+        if isinstance(v, str):
+            v = [v]
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise TreatyError(f"rules.{k} must be a list of sentences")
+        clean_rules[str(k)] = [x.strip() for x in v if x.strip()]
     return {"home": str(data.get("home") or "").strip(), "roommates": clean_people,
-            "chores": clean_chores, "fridge": fridge, "supplies_monthly": supplies}
+            "chores": clean_chores, "fridge": fridge, "supplies_monthly": supplies,
+            "rules": clean_rules, "preamble": str(data.get("preamble") or "").strip()}
 
 
 def split_chores(house):
@@ -257,7 +277,9 @@ def split_chores(house):
         if len(by_owner) == 1:
             o = owner[parts[0]]
             merged = dict(fixed_by_name[parts[0]], name=par, weekly=sum(fixed_by_name[c]["weekly"] for c in parts),
-                          per_week=sum(fixed_by_name[c]["per_week"] for c in parts), parent=None)
+                          per_week=sum(fixed_by_name[c]["per_week"] for c in parts), parent=None,
+                          days=sorted({d for c in parts for d in (fixed_by_name[c].get("days") or [])},
+                                      key=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].index) or None)
             for cn in parts:
                 del owner[cn]
             owner[par] = o
@@ -306,9 +328,12 @@ def split_chores(house):
     return {
         "total_weekly_minutes": round(total, 1),
         "cycle_weeks": cycle,
-        "rotating": [{"name": c["name"], "weekly": c["weekly"], "why": c["reason"]} for c in rotating],
+        "rotating": [{"name": c["name"], "weekly": c["weekly"], "minutes": c["minutes"], "per_week": c["per_week"],
+                      "why": c["reason"]} for c in rotating],
         "split": splits,
-        "fixed": [{"name": cn, "owner": owner[cn], "weekly": fixed_by_name[cn]["weekly"]} for cn in
+        "fixed": [{"name": cn, "owner": owner[cn], "weekly": fixed_by_name[cn]["weekly"],
+                   "minutes": fixed_by_name[cn]["minutes"], "per_week": fixed_by_name[cn]["per_week"],
+                   "days": fixed_by_name[cn].get("days") or None} for cn in
                   sorted(owner, key=lambda x: (names.index(owner[x]), x))],
         "schedule": [{"week": i + 1, "holds": schedule[i]} for i in range(cycle)] if rotating else [],
         "people": rows,
@@ -371,7 +396,8 @@ def supply_fund(house):
 def build(data):
     house = load_house(data)
     return {"home": house["home"], "roommates": [p["name"] for p in house["roommates"]],
-            "chores": split_chores(house), "fridge": fridge_map(house), "supplies": supply_fund(house)}
+            "chores": split_chores(house), "fridge": fridge_map(house), "supplies": supply_fund(house),
+            "rules": house["rules"], "preamble": house["preamble"]}
 
 
 def fmt_min(m):
@@ -426,13 +452,204 @@ def to_markdown(res):
     return "\n".join(L)
 
 
+# ---------------------------------------------------------------- exports
+DAY_CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+SPREAD = {1: [0], 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 5], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5],
+          7: [0, 1, 2, 3, 4, 5, 6]}
+CALENDAR_WEEKS = 12  # at least this many weeks; rounded up to whole rotation cycles
+DEMO_START = "2027-01-04"  # a Monday; demo exports never depend on today's date
+LADDER = ["A private, specific reminder.", "A make-good: swap a chore, replace the item, take an extra turn.",
+          "A 10-minute house meeting if it keeps happening. No calling people out in the group chat."]
+
+
+def _chore_days(name, per_week, days):
+    """Weekdays (0=Mon) a chore happens on, and the repeat interval in weeks."""
+    if days:
+        return sorted({DAY_NAMES.index(d) for d in days}), 1
+    if per_week < 1:
+        return [0], max(1, round(1 / per_week))
+    k = min(7, max(1, int(round(per_week))))
+    spread = SPREAD[k]
+    m = re.search(r"\(shift ([A-Z]),", name)
+    off = (ord(m.group(1)) - 65) if m else 0  # stagger shift B, C... so shifts don't pile on one day
+    return sorted({(d + off) % 7 for d in spread}), 1
+
+
+def _ics_escape(t):
+    return str(t).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r\n", "\\n").replace("\n", "\\n")
+
+
+def _ics_fold(line):
+    raw = line.encode("utf-8")
+    if len(raw) <= 75:
+        return line
+    parts, cur = [], b""
+    for ch in line:
+        b = ch.encode("utf-8")
+        if len(cur) + len(b) > (75 if not parts else 74):
+            parts.append(cur.decode("utf-8")); cur = b""
+        cur += b
+    parts.append(cur.decode("utf-8"))
+    return "\r\n ".join(parts)
+
+
+def chores_ics(res, start):
+    """RFC 5545 calendar: one weekly-recurring all-day VEVENT per fixed chore, and one per person per rotating chore."""
+    c = res["chores"]
+    n = len(res["roommates"])
+    cycle = c["cycle_weeks"] or n
+    weeks = cycle * math.ceil(CALENDAR_WEEKS / cycle)
+    stamp = start.strftime("%Y%m%d") + "T000000Z"
+    events = []
+
+    def event(summary, desc, first_week, interval, wdays, count_weeks):
+        week0 = start + dt.timedelta(weeks=first_week)
+        # first occurrence: the earliest listed weekday on/after the week's start date
+        firsts = sorted(week0 + dt.timedelta(days=(wd - week0.weekday()) % 7) for wd in wdays)
+        first = firsts[0]
+        rrule = "RRULE:FREQ=WEEKLY"
+        if interval > 1:
+            rrule += f";INTERVAL={interval}"
+        rrule += ";BYDAY=" + ",".join(DAY_CODES[d] for d in wdays) + f";COUNT={count_weeks * len(wdays)}"
+        uid = hashlib.sha1(f"{summary}|{first}|{rrule}".encode("utf-8")).hexdigest()[:20] + "@roommate-treaty"
+        events.append(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{stamp}",
+                       f"DTSTART;VALUE=DATE:{first:%Y%m%d}", f"DTEND;VALUE=DATE:{first + dt.timedelta(days=1):%Y%m%d}",
+                       rrule, f"SUMMARY:{_ics_escape(summary)}", f"DESCRIPTION:{_ics_escape(desc)}", "END:VEVENT"])
+
+    for r in c["fixed"]:
+        wdays, interval = _chore_days(r["name"], r["per_week"], r["days"])
+        desc = f"{r['owner']}'s chore. About {fmt_min(r['minutes'])} each time. Done means done by 11pm on your day."
+        event(f"{r['name']}: {r['owner']}", desc, 0, interval, wdays, max(1, weeks // interval))
+    names = res["roommates"]
+    for k, r in enumerate(c["rotating"]):
+        wdays, _ = _chore_days(r["name"], r["per_week"], None)
+        for nm in names:
+            first_week = next(wk for wk in range(cycle) if c["schedule"][wk]["holds"][nm].count(r["name"]))
+            desc = (f"Rotating chore: {nm} holds it this week, then it moves on. Cycle is {cycle} weeks. "
+                    f"About {fmt_min(r['minutes'])} each time.")
+            event(f"{r['name']}: {nm} (rotation)", desc, first_week, cycle, wdays, weeks // cycle)
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//AbhinavT27//roommate-treaty//EN", "CALSCALE:GREGORIAN",
+             f"X-WR-CALNAME:{_ics_escape('Chores: ' + (res['home'] or 'our place'))}"]
+    for e in events:
+        lines += e
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_ics_fold(x) for x in lines) + "\r\n"
+
+
+def treaty_pdf(res, start):
+    """One printable page (more only for big houses): the rules summary and blank signature lines."""
+    if str(ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(ROOT / "scripts"))  # works under python3 -I too
+    sys.dont_write_bytecode = True  # keep the skill folder clean
+    from pdf_mini import PDF
+    home = res["home"] or "this apartment"
+    title = f"The Treaty of {home}"
+    doc = PDF(title=title, base_size=10)
+    doc.heading(title, scale=1.8, align="center")
+    doc.text(res["preamble"] or "We, the undersigned, would like a calm, clean home.", align="center", after=4)
+    doc.text(f"Chore calendar starts {start:%A, %B} {start.day}, {start.year}.", size=8.5, align="center")
+    doc.rule()
+    c = res["chores"]
+
+    def section(head):
+        doc.space(2)
+        doc.text(head, size=11.5, bold=True, after=1)
+
+    def bullet(t):
+        doc.text("- " + t, indent=8, after=0.5, hang=7)
+
+    section("Article I: The Chore Accord")
+    for r in c["fixed"]:
+        bullet(f"{r['name']}: {r['owner']} ({fmt_min(r['weekly'])} a week)")
+    for r in c["rotating"]:
+        order = []
+        for wk in c["schedule"]:
+            order += [nm for nm, cs in wk["holds"].items() if r["name"] in cs]
+        bullet(f"{r['name']} rotates weekly: " + " -> ".join(order) + f" ({r['why']})")
+    rec = "; ".join(f"{p['name']} {fmt_min(p['avg_weekly_minutes'])} vs fair {fmt_min(p['target'])}" for p in c["people"])
+    doc.text("Receipts (average a week): " + rec + ".", size=8.5, indent=8, after=1)
+    doc.text(("Fair: every gap is within 15% or one chore." if c["fair"] else
+              f"Not perfectly fair: biggest gap {c['worst_gap_minutes']:.0f} min a week."), size=8.5, indent=8)
+    rules = res.get("rules") or {}
+    titled = [("guests", "Article II: Guests and Overnights"), ("quiet_hours", "Article III: Quiet Hours")]
+    for key, head in titled:
+        if rules.get(key):
+            section(head)
+            for t in rules[key]:
+                bullet(t)
+    if res["fridge"] or rules.get("fridge"):
+        section("Article IV: Fridge Law")
+        if res["fridge"]:
+            f = res["fridge"]
+            zones = [f"{nm}: {', '.join(z)}" for nm, z in f["personal"].items()] + f["shared"]
+            bullet("Fridge map: " + "; ".join(zones) + (f". {f['note']}" if f["note"] else ""))
+        for t in rules.get("fridge", []):
+            bullet(t)
+    if res["supplies"] or rules.get("supplies"):
+        section("Article V: Shared Supplies")
+        if res["supplies"]:
+            s = res["supplies"]
+            bullet(f"Supply fund: ${s['monthly_total']:.2f} a month, ${s['each']:.2f} each from {s['people']} people.")
+        for t in rules.get("supplies", []):
+            bullet(t)
+    section("Article VI: When Someone Breaks the Treaty")
+    for i, t in enumerate(rules.get("breaking") or LADDER, 1):
+        doc.text(f"{i}. {t}", indent=8, after=0.5, hang=10)
+    extra = [k for k in rules if k not in ("guests", "quiet_hours", "fridge", "supplies", "breaking")]
+    for k in extra:
+        section(k.replace("_", " ").capitalize())
+        for t in rules[k]:
+            bullet(t)
+    section("Article VII: Amendments")
+    bullet("A short monthly check-in. Any change needs everyone's OK, then the chore math gets re-run.")
+    doc.space(4)
+    doc.rule()
+    doc.text("Signatures", size=11.5, bold=True, after=6)
+    for nm in res["roommates"]:
+        doc.text(f"{nm}   ________________________________     Date  ______________", size=10.5, after=9)
+    doc.text("A house agreement, not a legal contract. It doesn't change your lease. Each roommate signs for themselves.",
+             size=7.5, align="center")
+    return doc.to_bytes()
+
+
+def write_exports(res, out_dir, start):
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    pdf, ics = out / "treaty.pdf", out / "chores.ics"
+    pdf.write_bytes(treaty_pdf(res, start))
+    with open(ics, "w", encoding="utf-8", newline="") as fh:
+        fh.write(chores_ics(res, start))
+    return pdf, ics
+
+
+def _rel(p):
+    try:
+        return str(Path(p).resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(p)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("house", nargs="?")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--demo", action="store_true")
+    ap.add_argument("--start", help="first day of the chore calendar, YYYY-MM-DD "
+                    f"(demo default {DEMO_START}; otherwise next Monday)")
+    ap.add_argument("--out", default=".treaty", help="folder for treaty.pdf and chores.ics (default .treaty)")
     a = ap.parse_args(argv)
     path = ROOT / "samples" / "house-3.json" if a.demo or not a.house else Path(a.house)
+    try:
+        if a.start:
+            start = dt.date.fromisoformat(a.start)
+        elif a.demo or not a.house:
+            start = dt.date.fromisoformat(DEMO_START)
+        else:
+            today = dt.date.today()
+            start = today + dt.timedelta(days=(7 - today.weekday()) % 7 or 7)
+    except ValueError:
+        print(f"error: --start must be a date like 2027-01-04, not {a.start!r}", file=sys.stderr); return 2
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         res = build(data)
@@ -442,7 +659,21 @@ def main(argv=None):
         print(f"error: {path} isn't valid JSON ({e.msg}, line {e.lineno})", file=sys.stderr); return 2
     except TreatyError as e:
         print(f"error: {e}", file=sys.stderr); return 2
-    print(json.dumps(res, indent=2) if a.json else to_markdown(res))
+    try:
+        pdf, ics = write_exports(res, a.out, start)
+    except OSError as e:
+        pdf = ics = None
+        print(f"warning: couldn't write the exports to {a.out} ({e.strerror})", file=sys.stderr)
+    if a.json:
+        print(json.dumps(res, indent=2))
+        if pdf:
+            print(f"Export: {_rel(pdf)} and {_rel(ics)}", file=sys.stderr)
+    else:
+        print(to_markdown(res))
+        if pdf:
+            print("")
+            print(f"Export: {_rel(pdf)} (printable treaty with signature lines) and {_rel(ics)} "
+                  f"(chore calendar from {start.isoformat()})")
     return 0
 
 

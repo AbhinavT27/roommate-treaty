@@ -14,5 +14,26 @@
     {"name": "Fridge clean-out", "minutes": 20, "per_week": 1}
   ],
   "fridge": {"shelves": 4, "door_bins": 3},
-  "supplies_monthly": 36
+  "supplies_monthly": 36,
+  "preamble": "We, the undersigned, would like our sink, our oat milk and our sleep back.",
+  "rules": {
+    "guests": [
+      "Text the house before a guest arrives, and by 6pm for an overnight.",
+      "Up to 3 overnights per guest per week, the same for everyone.",
+      "Weekdays 7:00-7:45am, people who live here get the bathroom first.",
+      "The host covers any dishes, mess or supplies their guest uses."
+    ],
+    "quiet_hours": [
+      "Weeknights (Sun-Thu): 10:30pm to 7am. Weekends (Fri-Sat): midnight to 9am.",
+      "Allowed during quiet hours: headphones, unplugged practice behind a closed door, quiet calls in your own room."
+    ],
+    "fridge": [
+      "Label it or it's shared.",
+      "Eat someone's food, replace it within 48 hours.",
+      "Weekly clean-out, with a 24-hour claim-it-or-lose-it text."
+    ],
+    "supplies": [
+      "Covers toilet paper, dish soap, trash bags and paper towels. Whoever holds trash that week restocks."
+    ]
+  }
 }

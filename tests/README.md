@@ -32,7 +32,7 @@ python3 scripts/validate_treaty.py tests/runs/demo.md --house tests/runs/demo.ho
 | One-sided input (only Sam talking) | Treaty fair to both, marked "Drafted from Sam's side" | ✅ `runs/duo.md` |
 | Uneven share agreed by the house (traveler) | Lower weight only because the house said so | ✅ `runs/house-4.md` (weight 0.75, stated as an assumption) |
 
-## Unit tests (31)
+## Unit tests (43)
 
 - Fair split on every sample, minutes conserved, nobody gets a fixed chore they can't stand.
 - Rotation rules (half the house hates it and nobody volunteered), volunteers beat rotation, day-shift splitting and merging, weights.
@@ -40,3 +40,4 @@ python3 scripts/validate_treaty.py tests/runs/demo.md --house tests/runs/demo.ho
 - Fridge maps (enough shelves, half shelves, bins), supply fund rounding.
 - Bad input: one person, unknown chore, duplicate names, likes-and-hates, negative minutes, absurd weight, non-JSON file (clean error, no traceback).
 - Validator catches insults, missing articles and a "legally binding" claim, and ignores insults inside quoted complaints.
+- Exports: `--demo` writes `.treaty/treaty.pdf` (valid header, xref offsets and `%%EOF`, a blank signature line per roommate) and `.treaty/chores.ics` (CRLF, folded lines, one VEVENT per fixed chore and per person per rotating chore, rotation starts follow `--start`); both byte-identical across runs; emoji and odd characters don't break the PDF.

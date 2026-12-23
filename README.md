@@ -70,6 +70,7 @@ I'll do dishes, I hate the bathroom. Jordan doesn't mind the bathroom.
 3. **Article VI:** what happens when someone breaks it (a private reminder, a make-good, then a 10-minute house meeting, never a group-chat callout).
 4. **🧾 Grievances addressed:** every complaint, mapped to the exact rule that fixes it.
 5. **✍️ Signatures** and **⚖️ Clerk's notes:** the honest catch and what needs a real conversation instead of a rule.
+6. **📎 Files you keep:** `.treaty/treaty.pdf`, a printable one-page treaty with a blank signature line for each roommate, and `.treaty/chores.ics`, the chore rotation as a weekly calendar you import into Google or Apple Calendar.
 
 ## Examples
 
@@ -105,6 +106,7 @@ It's deterministic (same house, same treaty) and tested on 3 sample houses plus 
 SKILL.md                        the skill (instructions Claude follows)
 scripts/treaty.py               the chore math, fridge map and supply split
 scripts/validate_treaty.py      checks a treaty against the skill's contract
+scripts/pdf_mini.py             tiny no-dependency PDF writer for the printable treaty
 references/chore-defaults.md    default chores and time estimates
 references/banned-words.md      words the treaty never uses about a person
 samples/                        3 sample houses (text + JSON)
